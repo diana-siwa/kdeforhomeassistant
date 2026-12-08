@@ -1,3 +1,4 @@
+// SMS history inbox support (merged with the fixtse notification fork).
 // KDE for Home Assistant: the sidebar page with the setup wizard and device settings.
 // Plain web component, no build step. It is built from Home Assistant's own
 // components (ha-card, ha-button, ha-alert, ha-switch, ...) and design tokens,
@@ -163,6 +164,14 @@ const STRINGS = {
     remove_confirm: "Remove {name}?",
     unknown_device: "This device is no longer paired.",
     entities: "Entities",
+    sms: "SMS messages",
+    sms_text: "Read the SMS conversations stored on {name}. The phone is only queried when you load conversations or open one.",
+    sms_load: "Load conversations",
+    sms_refresh: "Refresh",
+    sms_back: "All conversations",
+    sms_empty: "No SMS conversations were returned.",
+    sms_no_messages: "No messages in this conversation.",
+    sms_loading: "Loading SMS messages…",
     error: "Something went wrong: {error}",
     // Button helper
     helper_open: "Help me make buttons",
@@ -383,6 +392,14 @@ const STRINGS = {
     remove_confirm: "{name} verwijderen?",
     unknown_device: "Dit apparaat is niet meer gekoppeld.",
     entities: "Entiteiten",
+    sms: "Sms-berichten",
+    sms_text: "Bekijk de sms-gesprekken op {name}. De telefoon wordt alleen bevraagd wanneer je gesprekken laadt of opent.",
+    sms_load: "Gesprekken laden",
+    sms_refresh: "Vernieuwen",
+    sms_back: "Alle gesprekken",
+    sms_empty: "Er zijn geen sms-gesprekken ontvangen.",
+    sms_no_messages: "Geen berichten in dit gesprek.",
+    sms_loading: "Sms-berichten laden…",
     error: "Er ging iets mis: {error}",
     helper_open: "Help mij knoppen maken",
     helper_title: "Knoppen maken met AI",
@@ -655,6 +672,7 @@ class KdeForHomeAssistantPanel extends HTMLElement {
     this._busy = new Set();
     this._unsubs = {};
     this._scriptsKey = "";
+    this._sms = {};
     this._helper = loadHelper();
     this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
     this.shadowRoot.addEventListener("input", (ev) => this._onInput(ev));
@@ -1366,6 +1384,38 @@ class KdeForHomeAssistantPanel extends HTMLElement {
       case "notif-forget":
         this._updateNotifications(el.dataset.id, { forget: [el.dataset.key] });
         return;
+      case "sms-refresh":
+        await this._run("sms-" + data.id, async () => {
+          const result = await this._ws("sms_conversations", { subentry_id: data.id });
+          this._sms[data.id] = { conversations: result.conversations || [], threadId: null, messages: null };
+        });
+        return;
+      case "sms-thread":
+        this._sms[data.id] = {
+          ...(this._sms[data.id] || {}),
+          threadId: String(data.threadId),
+          messages: null,
+        };
+        await this._run("sms-thread-" + data.id, async () => {
+          const result = await this._ws("sms_conversation", {
+            subentry_id: data.id,
+            thread_id: Number(data.threadId),
+          });
+          this._sms[data.id] = {
+            ...(this._sms[data.id] || {}),
+            threadId: String(data.threadId),
+            messages: result.messages || [],
+          };
+        });
+        if (this._sms[data.id]?.messages === null) {
+          this._sms[data.id] = { ...(this._sms[data.id] || {}), threadId: null };
+          this._render();
+        }
+        return;
+      case "sms-back":
+        this._sms[data.id] = { ...(this._sms[data.id] || {}), threadId: null, messages: null };
+        this._render();
+        return;
       case "remove":
         this._edit.removing = true;
         this._render();
@@ -1514,6 +1564,69 @@ class KdeForHomeAssistantPanel extends HTMLElement {
       </div>
       <div class="subheader">${esc(this._t("notif_apps"))}</div>
       <p class="hint card-text">${esc(this._t("notif_apps_help"))}</p>${appList}</ha-card>`;
+  }
+
+  _smsContact(message) {
+    const addresses = Array.isArray(message?.addresses) ? message.addresses : [];
+    const names = addresses
+      .map((item) => typeof item === "string" ? item : item?.address)
+      .filter((value) => typeof value === "string" && value.trim());
+    return names.join(", ") || (message?.thread_id != null ? `Conversation ${message.thread_id}` : "Conversation");
+  }
+
+  _smsTime(value) {
+    const timestamp = Number(value);
+    return Number.isFinite(timestamp) && timestamp > 0
+      ? new Date(timestamp).toLocaleString()
+      : "";
+  }
+
+  _smsCard(d) {
+    const state = this._sms[d.id] || {};
+    const loadingList = this._busy.has("sms-" + d.id);
+    const loadingThread = this._busy.has("sms-thread-" + d.id);
+    let content = "";
+    if (state.threadId != null) {
+      const messages = [...(state.messages || [])].sort(
+        (a, b) => Number(a.date || 0) - Number(b.date || 0)
+      );
+      const thread = (state.conversations || []).find(
+        (message) => String(message.thread_id) === state.threadId
+      );
+      const contact = this._smsContact(thread || { thread_id: state.threadId });
+      content = `<div class="card-content sms-thread-head">
+        <b>${esc(contact)}</b>
+        ${this._button(this._t("sms_back"), "sms-back", { appearance: "plain", iconName: "mdi:arrow-left", data: { id: d.id } })}
+      </div>${loadingThread ? `<div class="waiting card-content"><ha-spinner size="tiny"></ha-spinner><span>${esc(this._t("sms_loading"))}</span></div>` : messages.length ? `<div class="sms-messages">${messages.map((message) => {
+        const sent = [2, 4, 5, 6].includes(Number(message.type));
+        const body = typeof message.body === "string" && message.body.length ? message.body : "(attachment or empty message)";
+        const time = this._smsTime(message.date);
+        return `<div class="sms-message ${sent ? "sent" : "received"}"><div class="sms-bubble">${esc(body)}</div>${time ? `<div class="sms-meta">${esc(time)}</div>` : ""}</div>`;
+      }).join("")}</div>` : `<div class="inline-empty">${esc(this._t("sms_no_messages"))}</div>`}`;
+    } else {
+      const conversations = Array.isArray(state.conversations) ? state.conversations : null;
+      const rows = conversations
+        ?.filter((message) => message && message.thread_id != null)
+        .map((message) => {
+          const preview = typeof message.body === "string" ? message.body : "";
+          const time = this._smsTime(message.date);
+          const supporting = [preview, time].filter(Boolean).join(" · ");
+          return this._row({
+            iconName: "mdi:message-text-outline",
+            headline: this._smsContact(message),
+            supporting: esc(supporting),
+            action: "sms-thread",
+            data: { id: d.id, "thread-id": message.thread_id },
+            end: icon("mdi:chevron-right"),
+          });
+        })
+        .join("") || "";
+      content = conversations === null
+        ? `<p class="card-text">${esc(this._t("sms_text", { name: d.name }))}</p>`
+        : rows || `<div class="inline-empty">${esc(this._t("sms_empty"))}</div>`;
+      content += `<div class="card-actions start">${this._button(this._t(conversations === null ? "sms_load" : "sms_refresh"), "sms-refresh", { iconName: "mdi:refresh", data: { id: d.id }, disabled: !d.connected, busy: loadingList })}</div>`;
+    }
+    return `<ha-card header="${esc(this._t("sms"))}">${content}</ha-card>`;
   }
 
   async _toggleDeviceScript(id, entityId, checked) {
@@ -2089,6 +2202,7 @@ class KdeForHomeAssistantPanel extends HTMLElement {
           <p class="card-text">${esc(this._t("buttons_text", { name: d.name }))}</p>${commands}
           <div class="card-actions">${isComputer(d.type) ? this._button(this._t("helper_open"), "helper-open", { appearance: "plain", iconName: "mdi:creation-outline", data: { id: d.id } }) : ""}${this._button(this._t("add_command", { name: d.name }), "command-setup", { appearance: "outlined", iconName: "mdi:cog-outline", data: { id: d.id, name: d.name }, disabled: !d.connected, busy: this._busy.has("setup" + d.id) })}</div></ha-card>
         ${this._notificationsCard(d)}
+        ${["phone", "tablet"].includes(d.type) ? this._smsCard(d) : ""}
         <ha-card header="${esc(this._t("scripts"))}">
           <p class="card-text">${esc(this._t("step_scripts_text", { name: d.name }))}</p>${scriptList}
           <div class="card-actions">${this._link(this._t("create_script"), "/config/script/edit/new", { iconName: "mdi:plus" })}</div></ha-card>
@@ -2511,6 +2625,13 @@ a.button-link { text-decoration: none; }
 .intro { margin: 0; color: var(--secondary-text-color); }
 .extra-row { display: flex; align-items: center; gap: var(--kde-space-1); }
 .extra-row .text-field { flex: 1; min-width: 0; }
+.sms-thread-head { display: flex; align-items: center; justify-content: space-between; gap: var(--kde-space-2); padding-top: var(--kde-space-2); }
+.sms-messages { display: flex; flex-direction: column; gap: var(--kde-space-2); padding: var(--kde-space-3) var(--kde-space-4) var(--kde-space-4); max-height: 560px; overflow-y: auto; }
+.sms-message { display: flex; flex-direction: column; align-items: flex-start; max-width: 88%; }
+.sms-message.sent { align-self: flex-end; align-items: flex-end; }
+.sms-bubble { padding: var(--kde-space-2) var(--kde-space-3); border-radius: 14px; background: var(--secondary-background-color); white-space: pre-wrap; overflow-wrap: anywhere; }
+.sms-message.sent .sms-bubble { background: var(--primary-color); color: var(--text-primary-color, #fff); }
+.sms-meta { color: var(--secondary-text-color); font-size: var(--ha-font-size-xs, 11px); padding: 2px var(--kde-space-1); }
 .card-text.last { padding-bottom: var(--kde-space-4); }
 .field-label { font-weight: var(--ha-font-weight-medium, 500); margin: var(--kde-space-2) 0; }
 .choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--kde-space-2); margin-bottom: var(--kde-space-2); }

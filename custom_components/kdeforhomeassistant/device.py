@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -46,6 +47,9 @@ from .kdeconnect.protocol import (
     PACKET_TYPE_RUNCOMMAND,
     PACKET_TYPE_RUNCOMMAND_REQUEST,
     PACKET_TYPE_SHARE_REQUEST,
+    PACKET_TYPE_SMS_MESSAGES,
+    PACKET_TYPE_SMS_REQUEST_CONVERSATION,
+    PACKET_TYPE_SMS_REQUEST_CONVERSATIONS,
     PACKET_TYPE_SYSTEMVOLUME,
     PACKET_TYPE_SYSTEMVOLUME_REQUEST,
     pem_to_der,
@@ -169,6 +173,8 @@ class KdeConnectDevice:
         self._notification_tokens: dict[str, object] = {}
         # Log a lost connection once, and once when it comes back.
         self._logged_unavailable = False
+        self._sms_request_lock = asyncio.Lock()
+        self._sms_pending: tuple[int | None, asyncio.Future[list[dict[str, Any]]]] | None = None
 
     @property
     def connected(self) -> bool:
@@ -260,6 +266,10 @@ class KdeConnectDevice:
             if self.supports(PACKET_TYPE_SYSTEMVOLUME_REQUEST):
                 self._send(PACKET_TYPE_SYSTEMVOLUME_REQUEST, {"requestSinks": True})
         else:
+            if self._sms_pending is not None:
+                future = self._sms_pending[1]
+                if not future.done():
+                    future.set_exception(ConnectionError("Phone disconnected"))
             self.locked = None
             self.players = {}
             self.media_artwork.clear()
@@ -297,6 +307,67 @@ class KdeConnectDevice:
             self._handle_systemvolume(body)
         elif packet.type == PACKET_TYPE_NOTIFICATION:
             self._handle_notification(packet)
+        elif packet.type == PACKET_TYPE_SMS_MESSAGES:
+            self._handle_sms_messages(body)
+
+    @callback
+    def _handle_sms_messages(self, body: dict[str, Any]) -> None:
+        """Resolve the outstanding SMS history request, if there is one."""
+        raw_messages = body.get("messages")
+        if not isinstance(raw_messages, list) or self._sms_pending is None:
+            return
+        thread_id, future = self._sms_pending
+        if future.done():
+            return
+        message_fields = ("addresses", "body", "date", "thread_id", "type", "read")
+        messages = [
+            {key: message[key] for key in message_fields if key in message}
+            for message in raw_messages
+            if isinstance(message, dict)
+        ]
+        if thread_id is not None and messages:
+            messages = [
+                message
+                for message in messages
+                if str(message.get("thread_id")) == str(thread_id)
+            ]
+            if not messages:
+                return
+        future.set_result(messages)
+
+    async def async_request_sms_conversations(self) -> list[dict[str, Any]]:
+        """Request the latest SMS message from every conversation."""
+        return await self._async_request_sms(
+            PACKET_TYPE_SMS_REQUEST_CONVERSATIONS, {}, None
+        )
+
+    async def async_request_sms_conversation(
+        self, thread_id: int
+    ) -> list[dict[str, Any]]:
+        """Request the complete message history for one conversation."""
+        return await self._async_request_sms(
+            PACKET_TYPE_SMS_REQUEST_CONVERSATION, {"threadID": thread_id}, thread_id
+        )
+
+    async def _async_request_sms(
+        self, packet_type: str, body: dict[str, Any], thread_id: int | None
+    ) -> list[dict[str, Any]]:
+        """Send one SMS request and wait for its matching response packet."""
+        if not self.connected:
+            raise ConnectionError("Phone is not connected")
+        async with self._sms_request_lock:
+            future: asyncio.Future[list[dict[str, Any]]] = (
+                asyncio.get_running_loop().create_future()
+            )
+            self._sms_pending = (thread_id, future)
+            if not self._send(packet_type, body):
+                self._sms_pending = None
+                raise ConnectionError("Could not send SMS request")
+            try:
+                return await asyncio.wait_for(future, timeout=30)
+            finally:
+                if self._sms_pending is not None and self._sms_pending[1] is future:
+                    self._sms_pending = None
 
     # Notifications the device shares with us
 
