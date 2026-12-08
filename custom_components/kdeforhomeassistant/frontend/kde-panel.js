@@ -2202,7 +2202,7 @@ class KdeForHomeAssistantPanel extends HTMLElement {
           <p class="card-text">${esc(this._t("buttons_text", { name: d.name }))}</p>${commands}
           <div class="card-actions">${isComputer(d.type) ? this._button(this._t("helper_open"), "helper-open", { appearance: "plain", iconName: "mdi:creation-outline", data: { id: d.id } }) : ""}${this._button(this._t("add_command", { name: d.name }), "command-setup", { appearance: "outlined", iconName: "mdi:cog-outline", data: { id: d.id, name: d.name }, disabled: !d.connected, busy: this._busy.has("setup" + d.id) })}</div></ha-card>
         ${this._notificationsCard(d)}
-        ${["phone", "tablet"].includes(d.type) ? this._smsCard(d) : ""}
+        ${["phone", "smartphone", "tablet"].includes(String(d.type || "").toLowerCase()) ? this._smsCard(d) : ""}
         <ha-card header="${esc(this._t("scripts"))}">
           <p class="card-text">${esc(this._t("step_scripts_text", { name: d.name }))}</p>${scriptList}
           <div class="card-actions">${this._link(this._t("create_script"), "/config/script/edit/new", { iconName: "mdi:plus" })}</div></ha-card>
