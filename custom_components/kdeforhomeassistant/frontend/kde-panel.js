@@ -1456,7 +1456,14 @@ class KdeForHomeAssistantPanel extends HTMLElement {
           // the top of the visible panel. Wait for the card to be in the DOM
           // and laid out before adjusting Home Assistant's nested scrollers.
           requestAnimationFrame(() => requestAnimationFrame(() => {
+            // Keep the page-level navigation: bring the complete SMS card,
+            // including its header, into view.
             this._scrollSmsCardToTop();
+
+            // The message history is its own scrollable region. Restore the
+            // previous behavior as well, so the newest message is visible.
+            const messages = this.shadowRoot.querySelector(".sms-messages");
+            if (messages) messages.scrollTop = messages.scrollHeight;
           }));
         }
         return;
