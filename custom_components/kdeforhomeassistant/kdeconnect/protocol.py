@@ -39,6 +39,7 @@ PACKET_TYPE_MPRIS_REQUEST = "kdeconnect.mpris.request"
 PACKET_TYPE_SYSTEMVOLUME = "kdeconnect.systemvolume"
 PACKET_TYPE_SYSTEMVOLUME_REQUEST = "kdeconnect.systemvolume.request"
 PACKET_TYPE_SMS_MESSAGES = "kdeconnect.sms.messages"
+PACKET_TYPE_SMS_REQUEST = "kdeconnect.sms.request"
 PACKET_TYPE_SMS_REQUEST_CONVERSATIONS = "kdeconnect.sms.request_conversations"
 PACKET_TYPE_SMS_REQUEST_CONVERSATION = "kdeconnect.sms.request_conversation"
 

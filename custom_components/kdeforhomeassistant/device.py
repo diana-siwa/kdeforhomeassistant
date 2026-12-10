@@ -48,6 +48,7 @@ from .kdeconnect.protocol import (
     PACKET_TYPE_RUNCOMMAND_REQUEST,
     PACKET_TYPE_SHARE_REQUEST,
     PACKET_TYPE_SMS_MESSAGES,
+    PACKET_TYPE_SMS_REQUEST,
     PACKET_TYPE_SMS_REQUEST_CONVERSATION,
     PACKET_TYPE_SMS_REQUEST_CONVERSATIONS,
     PACKET_TYPE_SYSTEMVOLUME,
@@ -379,6 +380,24 @@ class KdeConnectDevice:
             # packets. Resetting this event lets the requester wait until the
             # stream has been quiet before returning the accumulated messages.
             received.set()
+
+    @callback
+    def send_sms(self, phone_number: str, message: str) -> bool:
+        """Send a text message through the paired Android phone."""
+        phone_number = phone_number.strip()
+        message = message.strip()
+        if not self.connected or not phone_number or not message:
+            return False
+        if not self.supports(PACKET_TYPE_SMS_REQUEST):
+            return False
+        return self._send(
+            PACKET_TYPE_SMS_REQUEST,
+            {
+                "version": 2,
+                "addresses": [{"address": phone_number}],
+                "messageBody": message,
+            },
+        )
 
     async def async_request_sms_conversations(self) -> list[dict[str, Any]]:
         """Request the latest SMS message from every conversation."""

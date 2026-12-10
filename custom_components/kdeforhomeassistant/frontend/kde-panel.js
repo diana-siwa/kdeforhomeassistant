@@ -172,6 +172,12 @@ const STRINGS = {
     sms_empty: "No SMS conversations were returned.",
     sms_no_messages: "No messages in this conversation.",
     sms_loading: "Loading SMS messages…",
+    sms_new: "New message",
+    sms_phone: "Phone number",
+    sms_message: "Message",
+    sms_send: "Send SMS",
+    sms_sending: "Sending…",
+    sms_sent: "Message sent to phone",
     error: "Something went wrong: {error}",
     // Button helper
     helper_open: "Help me make buttons",
@@ -400,6 +406,12 @@ const STRINGS = {
     sms_empty: "Er zijn geen sms-gesprekken ontvangen.",
     sms_no_messages: "Geen berichten in dit gesprek.",
     sms_loading: "Sms-berichten laden…",
+    sms_new: "Nieuw bericht",
+    sms_phone: "Telefoonnummer",
+    sms_message: "Bericht",
+    sms_send: "Sms verzenden",
+    sms_sending: "Verzenden…",
+    sms_sent: "Bericht naar telefoon verzonden",
     error: "Er ging iets mis: {error}",
     helper_open: "Help mij knoppen maken",
     helper_title: "Knoppen maken met AI",
@@ -1125,6 +1137,21 @@ class KdeForHomeAssistantPanel extends HTMLElement {
       const before = this._helperReady();
       this._helper[field.slice(7)] = target.value ?? "";
       this._helperChanged(before);
+    } else if (field === "sms.message" || field === "sms.phone") {
+      const id = target.dataset.id;
+      const state = this._sms[id] || {};
+      this._sms[id] = {
+        ...state,
+        ...(field === "sms.message" ? { draft: target.value ?? "" } : { phone: target.value ?? "" }),
+      };
+      const thread = (state.conversations || []).find(
+        (message) => String(message.thread_id) === String(state.threadId)
+      );
+      const phone = String(this._sms[id].phone || this._smsAddress(thread)).trim();
+      const message = String(this._sms[id].draft || "").trim();
+      const sendButton = [...this.shadowRoot.querySelectorAll('[data-action="sms-send"]')]
+        .find((button) => button.dataset.id === id);
+      if (sendButton) sendButton.disabled = !phone || !message;
     } else if (ev.type !== "change") {
       return;
     } else if (field === "wizScript") {
@@ -1390,11 +1417,23 @@ class KdeForHomeAssistantPanel extends HTMLElement {
           this._sms[data.id] = { conversations: result.conversations || [], threadId: null, messages: null };
         });
         return;
+      case "sms-new":
+        this._sms[data.id] = {
+          ...(this._sms[data.id] || {}),
+          threadId: "new",
+          messages: [],
+          phone: "",
+          draft: "",
+        };
+        this._render();
+        return;
       case "sms-thread":
         this._sms[data.id] = {
           ...(this._sms[data.id] || {}),
           threadId: String(data.threadId),
           messages: null,
+          phone: "",
+          draft: "",
         };
         await this._run("sms-thread-" + data.id, async () => {
           const result = await this._ws("sms_conversation", {
@@ -1412,6 +1451,41 @@ class KdeForHomeAssistantPanel extends HTMLElement {
           this._render();
         }
         return;
+      case "sms-send": {
+        const state = this._sms[data.id] || {};
+        const activeThread = (state.conversations || []).find(
+          (item) => String(item.thread_id) === String(state.threadId)
+        );
+        const phone = String(state.phone || this._smsAddress(activeThread)).trim();
+        const message = String(state.draft || "").trim();
+        if (!phone || !message) return;
+        await this._run("sms-send-" + data.id, async () => {
+          await this._ws("sms_send", {
+            subentry_id: data.id,
+            phone_number: phone,
+            message,
+          });
+          this._sms[data.id] = { ...this._sms[data.id], draft: "" };
+          this._notice = { type: "success", text: this._t("sms_sent") };
+          const textarea = this.shadowRoot.querySelector('[data-field="sms.message"]');
+          if (textarea) textarea.value = "";
+          // Reload the selected thread and inbox so the sent message appears
+          // as soon as the phone has stored it.
+          const threadId = this._sms[data.id]?.threadId;
+          if (threadId != null && threadId !== "new") {
+            const result = await this._ws("sms_conversation", {
+              subentry_id: data.id,
+              thread_id: Number(threadId),
+            });
+            this._sms[data.id] = { ...this._sms[data.id], messages: result.messages || [] };
+          } else if (threadId === "new") {
+            this._sms[data.id] = { ...this._sms[data.id], threadId: null, messages: null };
+          }
+          const inbox = await this._ws("sms_conversations", { subentry_id: data.id });
+          this._sms[data.id] = { ...this._sms[data.id], conversations: inbox.conversations || [] };
+        });
+        return;
+      }
       case "sms-back":
         this._sms[data.id] = { ...(this._sms[data.id] || {}), threadId: null, messages: null };
         this._render();
@@ -1574,6 +1648,14 @@ class KdeForHomeAssistantPanel extends HTMLElement {
     return names.join(", ") || (message?.thread_id != null ? `Conversation ${message.thread_id}` : "Conversation");
   }
 
+  _smsAddress(message) {
+    const addresses = Array.isArray(message?.addresses) ? message.addresses : [];
+    const first = addresses
+      .map((item) => typeof item === "string" ? item : item?.address)
+      .find((value) => typeof value === "string" && value.trim());
+    return first || "";
+  }
+
   _smsTime(value) {
     const timestamp = Number(value);
     return Number.isFinite(timestamp) && timestamp > 0
@@ -1593,7 +1675,8 @@ class KdeForHomeAssistantPanel extends HTMLElement {
       const thread = (state.conversations || []).find(
         (message) => String(message.thread_id) === state.threadId
       );
-      const contact = this._smsContact(thread || { thread_id: state.threadId });
+      const isNew = state.threadId === "new";
+      const contact = isNew ? this._t("sms_new") : this._smsContact(thread || { thread_id: state.threadId });
       content = `<div class="card-content sms-thread-head">
         <b>${esc(contact)}</b>
         ${this._button(this._t("sms_back"), "sms-back", { appearance: "plain", iconName: "mdi:arrow-left", data: { id: d.id } })}
@@ -1602,7 +1685,14 @@ class KdeForHomeAssistantPanel extends HTMLElement {
         const body = typeof message.body === "string" && message.body.length ? message.body : "(attachment or empty message)";
         const time = this._smsTime(message.date);
         return `<div class="sms-message ${sent ? "sent" : "received"}"><div class="sms-bubble">${esc(body)}</div>${time ? `<div class="sms-meta">${esc(time)}</div>` : ""}</div>`;
-      }).join("")}</div>` : `<div class="inline-empty">${esc(this._t("sms_no_messages"))}</div>`}`;
+      }).join("")}</div>` : `<div class="inline-empty">${esc(this._t("sms_no_messages"))}</div>`}
+        <div class="sms-compose card-content">
+          <label class="field-label" for="sms-phone-${esc(d.id)}">${esc(this._t("sms_phone"))}</label>
+          <input id="sms-phone-${esc(d.id)}" class="sms-input" type="tel" autocomplete="tel" data-field="sms.phone" data-id="${esc(d.id)}" value="${esc(state.phone || this._smsAddress(thread))}" />
+          <label class="field-label" for="sms-message-${esc(d.id)}">${esc(this._t("sms_message"))}</label>
+          <textarea id="sms-message-${esc(d.id)}" class="sms-input" rows="3" data-field="sms.message" data-id="${esc(d.id)}" placeholder="${esc(this._t("sms_message"))}">${esc(state.draft || "")}</textarea>
+          <div class="card-actions">${this._button(this._t("sms_send"), "sms-send", { iconName: "mdi:send", data: { id: d.id }, disabled: !d.connected || !String(state.phone || this._smsAddress(thread)).trim() || !String(state.draft || "").trim(), busy: this._busy.has("sms-send-" + d.id) })}</div>
+        </div>`;
     } else {
       const conversations = Array.isArray(state.conversations) ? state.conversations : null;
       const rows = conversations
@@ -1624,7 +1714,7 @@ class KdeForHomeAssistantPanel extends HTMLElement {
       content = conversations === null
         ? `<p class="card-text">${esc(this._t("sms_text", { name: d.name }))}</p>`
         : rows || `<div class="inline-empty">${esc(this._t("sms_empty"))}</div>`;
-      content += `<div class="card-actions start">${this._button(this._t(conversations === null ? "sms_load" : "sms_refresh"), "sms-refresh", { iconName: "mdi:refresh", data: { id: d.id }, disabled: !d.connected, busy: loadingList })}</div>`;
+      content += `<div class="card-actions start">${this._button(this._t("sms_new"), "sms-new", { iconName: "mdi:message-plus-outline", data: { id: d.id }, disabled: !d.connected })}${this._button(this._t(conversations === null ? "sms_load" : "sms_refresh"), "sms-refresh", { iconName: "mdi:refresh", data: { id: d.id }, disabled: !d.connected, busy: loadingList })}</div>`;
     }
     return `<ha-card header="${esc(this._t("sms"))}">${content}</ha-card>`;
   }
@@ -2632,6 +2722,10 @@ a.button-link { text-decoration: none; }
 .sms-bubble { padding: var(--kde-space-2) var(--kde-space-3); border-radius: 14px; background: var(--secondary-background-color); white-space: pre-wrap; overflow-wrap: anywhere; }
 .sms-message.sent .sms-bubble { background: var(--primary-color); color: var(--text-primary-color, #fff); }
 .sms-meta { color: var(--secondary-text-color); font-size: var(--ha-font-size-xs, 11px); padding: 2px var(--kde-space-1); }
+.sms-compose { border-top: 1px solid var(--divider-color); display: grid; gap: var(--kde-space-2); }
+.sms-input { box-sizing: border-box; width: 100%; padding: var(--kde-space-2) var(--kde-space-3); border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px); background: var(--secondary-background-color); color: var(--primary-text-color); font: inherit; }
+.sms-input:focus { outline: 2px solid var(--primary-color); outline-offset: 1px; }
+.sms-compose textarea { resize: vertical; }
 .card-text.last { padding-bottom: var(--kde-space-4); }
 .field-label { font-weight: var(--ha-font-weight-medium, 500); margin: var(--kde-space-2) 0; }
 .choices { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: var(--kde-space-2); margin-bottom: var(--kde-space-2); }
