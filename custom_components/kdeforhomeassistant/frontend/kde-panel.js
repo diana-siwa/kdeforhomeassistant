@@ -1697,9 +1697,9 @@ class KdeForHomeAssistantPanel extends HTMLElement {
         </div>`;
     } else {
       const conversations = Array.isArray(state.conversations) ? state.conversations : null;
-      const conversationList = conversations?.filter(
+      const conversationList = (conversations || []).filter(
         (message) => message && message.thread_id != null
-      ) || [];
+      );
       const renderConversation = (message) => {
         const preview = typeof message.body === "string" ? message.body : "";
         const time = this._smsTime(message.date);
@@ -1719,7 +1719,7 @@ class KdeForHomeAssistantPanel extends HTMLElement {
         ? `<p class="card-text">${esc(this._t("sms_text", { name: d.name }))}</p>`
         : rows || `<div class="inline-empty">${esc(this._t("sms_empty"))}</div>`;
       if (moreRows) {
-        content += `<details class="sms-more"><summary>${esc(this._t("sms_more", { count: conversationList.length - 10 }))}</summary>${moreRows}</details>`;
+        content += `<details class="sms-more"><summary>${esc(this._t("sms_more", { count: conversationList.length - 10 }))}</summary><div class="list">${moreRows}</div></details>`;
       }
       content += `<div class="card-actions start">${this._button(this._t("sms_new"), "sms-new", { iconName: "mdi:message-plus-outline", data: { id: d.id }, disabled: !d.connected })}${this._button(this._t(conversations === null ? "sms_load" : "sms_refresh"), "sms-refresh", { iconName: "mdi:refresh", data: { id: d.id }, disabled: !d.connected, busy: loadingList })}</div>`;
     }
@@ -2039,8 +2039,11 @@ class KdeForHomeAssistantPanel extends HTMLElement {
     else if (view.name === "helper") body = this._renderHelper(view.id);
     else body = this._renderOverview();
     this.shadowRoot.innerHTML = `<style>${STYLES}</style>${body}${this._viewer ? this._viewerHtml() : ""}`;
-    const smsMessages = this.shadowRoot.querySelector(".sms-messages");
-    if (smsMessages) smsMessages.scrollTop = smsMessages.scrollHeight;
+    // Wait until the message list has been laid out before scrolling it.
+    requestAnimationFrame(() => {
+      const smsMessages = this.shadowRoot.querySelector(".sms-messages");
+      if (smsMessages) smsMessages.scrollTop = smsMessages.scrollHeight;
+    });
     if (this._viewer) this._applyViewer();
     for (const el of this.shadowRoot.querySelectorAll("ha-menu-button")) {
       el.hass = this._hass;
@@ -2725,6 +2728,8 @@ a.button-link { text-decoration: none; }
 .extra-row { display: flex; align-items: center; gap: var(--kde-space-1); }
 .extra-row .text-field { flex: 1; min-width: 0; }
 .sms-thread-head { display: flex; align-items: center; justify-content: space-between; gap: var(--kde-space-2); padding-top: var(--kde-space-2); }
+.sms-more { border-top: 1px solid var(--divider-color); }
+.sms-more summary { cursor: pointer; color: var(--primary-color); padding: var(--kde-space-3) var(--kde-space-4); }
 .sms-messages { display: flex; flex-direction: column; gap: var(--kde-space-2); padding: var(--kde-space-3) var(--kde-space-4) var(--kde-space-4); max-height: 560px; overflow-y: auto; }
 .sms-message { display: flex; flex-direction: column; align-items: flex-start; max-width: 88%; }
 .sms-message.sent { align-self: flex-end; align-items: flex-end; }
