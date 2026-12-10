@@ -167,6 +167,7 @@ const STRINGS = {
     sms: "SMS messages",
     sms_text: "Read the SMS conversations stored on {name}. The phone is only queried when you load conversations or open one.",
     sms_load: "Load conversations",
+    sms_more: "Show {count} more conversations",
     sms_refresh: "Refresh",
     sms_back: "All conversations",
     sms_empty: "No SMS conversations were returned.",
@@ -401,6 +402,7 @@ const STRINGS = {
     sms: "Sms-berichten",
     sms_text: "Bekijk de sms-gesprekken op {name}. De telefoon wordt alleen bevraagd wanneer je gesprekken laadt of opent.",
     sms_load: "Gesprekken laden",
+    sms_more: "Toon nog {count} gesprekken",
     sms_refresh: "Vernieuwen",
     sms_back: "Alle gesprekken",
     sms_empty: "Er zijn geen sms-gesprekken ontvangen.",
@@ -1695,25 +1697,30 @@ class KdeForHomeAssistantPanel extends HTMLElement {
         </div>`;
     } else {
       const conversations = Array.isArray(state.conversations) ? state.conversations : null;
-      const rows = conversations
-        ?.filter((message) => message && message.thread_id != null)
-        .map((message) => {
-          const preview = typeof message.body === "string" ? message.body : "";
-          const time = this._smsTime(message.date);
-          const supporting = [preview, time].filter(Boolean).join(" · ");
-          return this._row({
-            iconName: "mdi:message-text-outline",
-            headline: this._smsContact(message),
-            supporting: esc(supporting),
-            action: "sms-thread",
-            data: { id: d.id, "thread-id": message.thread_id },
-            end: icon("mdi:chevron-right"),
-          });
-        })
-        .join("") || "";
+      const conversationList = conversations?.filter(
+        (message) => message && message.thread_id != null
+      ) || [];
+      const renderConversation = (message) => {
+        const preview = typeof message.body === "string" ? message.body : "";
+        const time = this._smsTime(message.date);
+        const supporting = [preview, time].filter(Boolean).join(" · ");
+        return this._row({
+          iconName: "mdi:message-text-outline",
+          headline: this._smsContact(message),
+          supporting: esc(supporting),
+          action: "sms-thread",
+          data: { id: d.id, "thread-id": message.thread_id },
+          end: icon("mdi:chevron-right"),
+        });
+      };
+      const rows = conversationList.slice(0, 10).map(renderConversation).join("");
+      const moreRows = conversationList.slice(10).map(renderConversation).join("");
       content = conversations === null
         ? `<p class="card-text">${esc(this._t("sms_text", { name: d.name }))}</p>`
         : rows || `<div class="inline-empty">${esc(this._t("sms_empty"))}</div>`;
+      if (moreRows) {
+        content += `<details class="sms-more"><summary>${esc(this._t("sms_more", { count: conversationList.length - 10 }))}</summary>${moreRows}</details>`;
+      }
       content += `<div class="card-actions start">${this._button(this._t("sms_new"), "sms-new", { iconName: "mdi:message-plus-outline", data: { id: d.id }, disabled: !d.connected })}${this._button(this._t(conversations === null ? "sms_load" : "sms_refresh"), "sms-refresh", { iconName: "mdi:refresh", data: { id: d.id }, disabled: !d.connected, busy: loadingList })}</div>`;
     }
     return `<ha-card header="${esc(this._t("sms"))}">${content}</ha-card>`;
@@ -2032,6 +2039,8 @@ class KdeForHomeAssistantPanel extends HTMLElement {
     else if (view.name === "helper") body = this._renderHelper(view.id);
     else body = this._renderOverview();
     this.shadowRoot.innerHTML = `<style>${STYLES}</style>${body}${this._viewer ? this._viewerHtml() : ""}`;
+    const smsMessages = this.shadowRoot.querySelector(".sms-messages");
+    if (smsMessages) smsMessages.scrollTop = smsMessages.scrollHeight;
     if (this._viewer) this._applyViewer();
     for (const el of this.shadowRoot.querySelectorAll("ha-menu-button")) {
       el.hass = this._hass;
