@@ -168,6 +168,7 @@ const STRINGS = {
     sms_text: "Read the SMS conversations stored on {name}. The phone is only queried when you load conversations or open one.",
     sms_load: "Load conversations",
     sms_refresh: "Refresh",
+    sms_more: "Show {count} more conversations",
     sms_back: "All conversations",
     sms_empty: "No SMS conversations were returned.",
     sms_no_messages: "No messages in this conversation.",
@@ -402,6 +403,7 @@ const STRINGS = {
     sms_text: "Bekijk de sms-gesprekken op {name}. De telefoon wordt alleen bevraagd wanneer je gesprekken laadt of opent.",
     sms_load: "Gesprekken laden",
     sms_refresh: "Vernieuwen",
+    sms_more: "Toon nog {count} gesprekken",
     sms_back: "Alle gesprekken",
     sms_empty: "Er zijn geen sms-gesprekken ontvangen.",
     sms_no_messages: "Geen berichten in dit gesprek.",
@@ -1695,25 +1697,34 @@ class KdeForHomeAssistantPanel extends HTMLElement {
         </div>`;
     } else {
       const conversations = Array.isArray(state.conversations) ? state.conversations : null;
-      const rows = conversations
-        ?.filter((message) => message && message.thread_id != null)
-        .map((message) => {
-          const preview = typeof message.body === "string" ? message.body : "";
-          const time = this._smsTime(message.date);
-          const supporting = [preview, time].filter(Boolean).join(" · ");
-          return this._row({
-            iconName: "mdi:message-text-outline",
-            headline: this._smsContact(message),
-            supporting: esc(supporting),
-            action: "sms-thread",
-            data: { id: d.id, "thread-id": message.thread_id },
-            end: icon("mdi:chevron-right"),
-          });
-        })
-        .join("") || "";
+      const conversationList = conversations?.filter(
+        (message) => message && message.thread_id != null
+      );
+      const renderConversation = (message) => {
+        const preview = typeof message.body === "string" ? message.body : "";
+        const time = this._smsTime(message.date);
+        const supporting = [preview, time].filter(Boolean).join(" · ");
+        return this._row({
+          iconName: "mdi:message-text-outline",
+          headline: this._smsContact(message),
+          supporting: esc(supporting),
+          action: "sms-thread",
+          data: { id: d.id, "thread-id": message.thread_id },
+          end: icon("mdi:chevron-right"),
+        });
+      };
+      const rows = conversationList?.slice(0, 10).map(renderConversation).join("") || "";
+      const hiddenRows = conversationList?.slice(10).map(renderConversation).join("") || "";
+      const moreConversations = (conversationList?.length || 0) > 10
+        ? `<details class="sms-more">
+            <summary>${esc(this._t("sms_more", { count: conversationList.length - 10 }))}</summary>
+            <div class="sms-more-list">${hiddenRows}</div>
+          </details>`
+        : "";
       content = conversations === null
         ? `<p class="card-text">${esc(this._t("sms_text", { name: d.name }))}</p>`
         : rows || `<div class="inline-empty">${esc(this._t("sms_empty"))}</div>`;
+      content += moreConversations;
       content += `<div class="card-actions start">${this._button(this._t("sms_new"), "sms-new", { iconName: "mdi:message-plus-outline", data: { id: d.id }, disabled: !d.connected })}${this._button(this._t(conversations === null ? "sms_load" : "sms_refresh"), "sms-refresh", { iconName: "mdi:refresh", data: { id: d.id }, disabled: !d.connected, busy: loadingList })}</div>`;
     }
     return `<ha-card header="${esc(this._t("sms"))}">${content}</ha-card>`;
@@ -2650,6 +2661,27 @@ code.screen-cmd { display: block; padding: var(--kde-space-2) var(--kde-space-3)
 .empty p { color: var(--secondary-text-color); margin: 0 auto var(--kde-space-6); max-width: 420px; }
 .empty-icon { color: var(--secondary-text-color); --mdc-icon-size: 64px; }
 .list { display: flex; flex-direction: column; }
+.sms-more {
+  margin: var(--kde-space-2) var(--kde-space-4);
+  border-top: 1px solid var(--divider-color);
+}
+.sms-more summary {
+  padding: var(--kde-space-3) 0;
+  color: var(--primary-color);
+  cursor: pointer;
+  font-weight: 500;
+}
+.sms-more summary:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+.sms-more-list {
+  display: flex;
+  flex-direction: column;
+}
+.sms-more-list .row + .row {
+  border-top: 1px solid var(--divider-color);
+}
 .bordered { border: 1px solid var(--divider-color); border-radius: var(--ha-border-radius-md, 8px); overflow: hidden; margin: var(--kde-space-2) 0; }
 .list.bordered .row + .row { border-top: 1px solid var(--divider-color); }
 .row {
@@ -2753,3 +2785,4 @@ textarea.prompt {
 `;
 
 customElements.define("kde-for-home-assistant-panel", KdeForHomeAssistantPanel);
+// noop
