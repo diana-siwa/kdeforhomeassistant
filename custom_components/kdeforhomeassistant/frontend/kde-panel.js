@@ -1452,13 +1452,12 @@ class KdeForHomeAssistantPanel extends HTMLElement {
           this._sms[data.id] = { ...(this._sms[data.id] || {}), threadId: null };
           this._render();
         } else {
-          // Bring the SMS card (including its "SMS messages" header) into view
-          // after the selected conversation has finished rendering.
-          requestAnimationFrame(() => {
-            const threadHead = this.shadowRoot.querySelector(".sms-thread-head");
-            const card = threadHead?.closest("ha-card");
-            card?.scrollIntoView({ block: "start", behavior: "smooth" });
-          });
+          // Bring the whole SMS card (including its Home Assistant header) to
+          // the top of the visible panel. Wait for the card to be in the DOM
+          // and laid out before adjusting Home Assistant's nested scrollers.
+          requestAnimationFrame(() => requestAnimationFrame(() => {
+            this._scrollSmsCardToTop();
+          }));
         }
         return;
       case "sms-send": {
@@ -1673,6 +1672,46 @@ class KdeForHomeAssistantPanel extends HTMLElement {
       : "";
   }
 
+  _scrollSmsCardToTop() {
+    const card = this.shadowRoot.querySelector(".sms-card");
+    if (!card || !card.isConnected) return;
+
+    // Home Assistant nests panels inside several custom elements and shadow
+    // roots. Walk the composed tree so we can scroll the actual page container,
+    // not just an element inside this panel's shadow root.
+    const composedParent = (node) => {
+      if (node.assignedSlot) return node.assignedSlot;
+      if (node.parentElement) return node.parentElement;
+      const root = node.getRootNode?.();
+      return root && root !== document ? root.host || null : null;
+    };
+
+    let parent = composedParent(card);
+    const seen = new Set();
+    while (parent && !seen.has(parent)) {
+      seen.add(parent);
+      if (parent !== document.body && parent !== document.documentElement && parent.getBoundingClientRect) {
+        const style = getComputedStyle(parent);
+        const overflowY = style.overflowY;
+        const canScroll =
+          parent.scrollHeight > parent.clientHeight + 1 &&
+          ["auto", "scroll", "overlay", "hidden"].includes(overflowY);
+        if (canScroll) {
+          const cardTop = card.getBoundingClientRect().top;
+          const containerTop = parent.getBoundingClientRect().top + (parent.clientTop || 0);
+          parent.scrollTop += cardTop - containerTop;
+        }
+      }
+      parent = composedParent(parent);
+    }
+
+    // The top-level page scroller is not always exposed as an ordinary
+    // ancestor when Home Assistant renders the panel inside shadow DOM.
+    const pageScroller = document.scrollingElement;
+    if (pageScroller) pageScroller.scrollTop += card.getBoundingClientRect().top;
+    else window.scrollBy(0, card.getBoundingClientRect().top);
+  }
+
   _smsCard(d) {
     const state = this._sms[d.id] || {};
     const loadingList = this._busy.has("sms-" + d.id);
@@ -1731,7 +1770,7 @@ class KdeForHomeAssistantPanel extends HTMLElement {
       }
       content += `<div class="card-actions start">${this._button(this._t("sms_new"), "sms-new", { iconName: "mdi:message-plus-outline", data: { id: d.id }, disabled: !d.connected })}${this._button(this._t(conversations === null ? "sms_load" : "sms_refresh"), "sms-refresh", { iconName: "mdi:refresh", data: { id: d.id }, disabled: !d.connected, busy: loadingList })}</div>`;
     }
-    return `<ha-card header="${esc(this._t("sms"))}">${content}</ha-card>`;
+    return `<ha-card class="sms-card" header="${esc(this._t("sms"))}">${content}</ha-card>`;
   }
 
   async _toggleDeviceScript(id, entityId, checked) {
