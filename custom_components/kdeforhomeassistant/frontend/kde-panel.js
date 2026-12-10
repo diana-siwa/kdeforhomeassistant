@@ -1451,6 +1451,14 @@ class KdeForHomeAssistantPanel extends HTMLElement {
         if (this._sms[data.id]?.messages === null) {
           this._sms[data.id] = { ...(this._sms[data.id] || {}), threadId: null };
           this._render();
+        } else {
+          // Bring the SMS card (including its "SMS messages" header) into view
+          // after the selected conversation has finished rendering.
+          requestAnimationFrame(() => {
+            const threadHead = this.shadowRoot.querySelector(".sms-thread-head");
+            const card = threadHead?.closest("ha-card");
+            card?.scrollIntoView({ block: "start", behavior: "smooth" });
+          });
         }
         return;
       case "sms-send": {
@@ -2039,11 +2047,6 @@ class KdeForHomeAssistantPanel extends HTMLElement {
     else if (view.name === "helper") body = this._renderHelper(view.id);
     else body = this._renderOverview();
     this.shadowRoot.innerHTML = `<style>${STYLES}</style>${body}${this._viewer ? this._viewerHtml() : ""}`;
-    // Wait until the message list has been laid out before scrolling it.
-    requestAnimationFrame(() => {
-      const smsMessages = this.shadowRoot.querySelector(".sms-messages");
-      if (smsMessages) smsMessages.scrollTop = smsMessages.scrollHeight;
-    });
     if (this._viewer) this._applyViewer();
     for (const el of this.shadowRoot.querySelectorAll("ha-menu-button")) {
       el.hass = this._hass;
