@@ -1676,40 +1676,15 @@ class KdeForHomeAssistantPanel extends HTMLElement {
     const card = this.shadowRoot.querySelector(".sms-card");
     if (!card || !card.isConnected) return;
 
-    // Home Assistant nests panels inside several custom elements and shadow
-    // roots. Walk the composed tree so we can scroll the actual page container,
-    // not just an element inside this panel's shadow root.
-    const composedParent = (node) => {
-      if (node.assignedSlot) return node.assignedSlot;
-      if (node.parentElement) return node.parentElement;
-      const root = node.getRootNode?.();
-      return root && root !== document ? root.host || null : null;
-    };
-
-    let parent = composedParent(card);
-    const seen = new Set();
-    while (parent && !seen.has(parent)) {
-      seen.add(parent);
-      if (parent !== document.body && parent !== document.documentElement && parent.getBoundingClientRect) {
-        const style = getComputedStyle(parent);
-        const overflowY = style.overflowY;
-        const canScroll =
-          parent.scrollHeight > parent.clientHeight + 1 &&
-          ["auto", "scroll", "overlay", "hidden"].includes(overflowY);
-        if (canScroll) {
-          const cardTop = card.getBoundingClientRect().top;
-          const containerTop = parent.getBoundingClientRect().top + (parent.clientTop || 0);
-          parent.scrollTop += cardTop - containerTop;
-        }
-      }
-      parent = composedParent(parent);
-    }
-
-    // The top-level page scroller is not always exposed as an ordinary
-    // ancestor when Home Assistant renders the panel inside shadow DOM.
-    const pageScroller = document.scrollingElement;
-    if (pageScroller) pageScroller.scrollTop += card.getBoundingClientRect().top;
-    else window.scrollBy(0, card.getBoundingClientRect().top);
+    // Let the browser scroll the full composed ancestor chain (including
+    // Home Assistant's page-level scroller across shadow-root boundaries).
+    // Manually changing scrollTop on guessed ancestors can cancel out or miss
+    // the actual panel scroller.
+    card.scrollIntoView({
+      block: "start",
+      inline: "nearest",
+      behavior: "smooth",
+    });
   }
 
   _smsCard(d) {
